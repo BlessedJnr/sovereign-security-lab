@@ -1,0 +1,21 @@
+# Packet captures & private credentials
+*.pcap
+*.pcapng
+*.key
+*.pem
+id_ed25519*
+!*.pub
+.env
+.env.*
+
+# Python & virtualenvs
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
