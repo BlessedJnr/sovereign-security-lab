@@ -1,0 +1,106 @@
+---
+- name: Harden Rocky Linux Target (Days 3-5 Baseline)
+  hosts: rocky
+  become: true
+
+  tasks:
+    # --- Day 3 & 5: SSH Hardening ---
+    - name: Deploy hardened sshd drop-in config
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/01-hardening.conf
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          PermitRootLogin no
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PubkeyAuthentication yes
+          MaxAuthTries 3
+          AllowTcpForwarding no
+          AllowAgentForwarding no
+          X11Forwarding no
+          TCPKeepAlive no
+          ClientAliveCountMax 2
+          MaxSessions 2
+          LogLevel VERBOSE
+      notify: Validate and reload sshd
+
+    # --- Day 4: Firewall & SELinux ---
+    - name: Remove unneeded firewalld services
+      ansible.posix.firewalld:
+        service: "{{ item }}"
+        permanent: true
+        immediate: true
+        state: disabled
+      loop:
+        - cockpit
+        - dhcpv6-client
+
+    - name: Ensure SELinux is enforcing
+      ansible.posix.selinux:
+        policy: targeted
+        state: enforcing
+
+    # --- Day 5: auditd Watch Rules ---
+    - name: Deploy auditd file-integrity watch rules
+      ansible.builtin.copy:
+        dest: /etc/audit/rules.d/hardening.rules
+        owner: root
+        group: root
+        mode: "0640"
+        content: |
+          -w /etc/passwd -p wa -k identity
+          -w /etc/group -p wa -k identity
+          -w /etc/shadow -p wa -k identity
+          -w /etc/sudoers -p wa -k sudoers
+          -w /etc/sudoers.d/ -p wa -k sudoers
+          -w /etc/ssh/sshd_config -p wa -k ssh_config
+          -w /etc/ssh/sshd_config.d/ -p wa -k ssh_config
+      notify: Reload auditd rules
+
+    # --- Day 5: Lynis Hardening Wins ---
+    - name: Disable core dumps (KRNL-5820)
+      ansible.builtin.copy:
+        dest: /etc/security/limits.d/99-disable-coredumps.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: "* hard core 0\n"
+
+    - name: Blacklist unused storage & network kernel modules
+      ansible.builtin.copy:
+        dest: /etc/modprobe.d/hardening-blacklist.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          install usb-storage /bin/true
+          install firewire-core /bin/true
+          install dccp /bin/true
+          install sctp /bin/true
+          install rds /bin/true
+          install tipc /bin/true
+
+    - name: Tighten UMASK and password aging in /etc/login.defs
+      ansible.builtin.lineinfile:
+        path: /etc/login.defs
+        regexp: "{{ item.regexp }}"
+        line: "{{ item.line }}"
+      loop:
+        - { regexp: "^UMASK", line: "UMASK           027" }
+        - { regexp: "^PASS_MAX_DAYS", line: "PASS_MAX_DAYS   90" }
+        - { regexp: "^PASS_MIN_DAYS", line: "PASS_MIN_DAYS   1" }
+
+    - name: Ensure rocky-target FQDN exists in /etc/hosts
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: "^192\\.168\\.56\\.101\\s+"
+        line: "192.168.56.101 rocky-target.lab rocky-target"
+
+  handlers:
+    - name: Validate and reload sshd
+      ansible.builtin.shell: sshd -t && systemctl reload sshd
+
+    - name: Reload auditd rules
+      ansible.builtin.command: augenrules --load
